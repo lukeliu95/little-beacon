@@ -85,6 +85,12 @@ final class AppModel: ObservableObject {
     private var monitorTimer: Timer?
     private var syncTimer: Timer?
     private var syncPacer = SyncPacer()
+    private let sleepWatcher = SystemSleepWatcher()
+    /// Until then the child reports "not in use" whatever is in front: the Mac is about to sleep or
+    /// the app to quit. A minute is plenty, and a cancelled logout must not leave it stuck.
+    private var departingUntil: Date?
+    /// The silence the parent was already told about, so one stop is announced once.
+    private var announcedSilenceSince: Date?
     private var windowObservers: [NSObjectProtocol] = []
     /// Set by the parent's menu-bar panel while it is open; the main window is checked directly.
     var isParentPanelOpen = false {
@@ -106,6 +112,13 @@ final class AppModel: ObservableObject {
         snapshot.remoteControl.resumeAfterRestart()
         pomodoroModeAtLastTick = SupervisionPlan(rules: snapshot.rules, at: Date()).pomodoroMode
         ApplicationTerminationGate.shared.persistBeforeApprovedQuit = { [weak self] in self?.persist() }
+        sleepWatcher.willSleep = { [weak self] allowSleep in
+            Task { @MainActor in
+                await self?.announceDeparture()
+                allowSleep()
+            }
+        }
+        sleepWatcher.didWake = { [weak self] in self?.departingUntil = nil }
         applyPresence()
         configurePomodoroCoordinator()
         NotificationService.requestAuthorization()
@@ -267,7 +280,7 @@ final class AppModel: ObservableObject {
         let busy = isSomebodyThere
         guard syncPacer.shouldSync(
             busy: busy,
-            idleInterval: SyncPace.idleInterval(for: snapshot.role),
+            idleInterval: SyncPace.idleInterval(for: snapshot.role, childStatus: snapshot.currentStatus, at: now),
             at: now
         ) else { return }
         Task { await syncNow() }
@@ -329,6 +342,7 @@ final class AppModel: ObservableObject {
                 snapshot.events = response.events
                 snapshot.requests = response.requests
                 if let status = response.status { snapshot.currentStatus = status }
+                announceUnexpectedSilence()
                 announceEndedCommands(in: response.commands)
                 snapshot.remoteCommands = response.commands
                 for event in response.events where !oldEventIDs.contains(event.id) {
@@ -358,7 +372,7 @@ final class AppModel: ObservableObject {
                 snapshot.prune()
                 receiveRemoteCommands(response.commands)
                 persist()
-                try await client.updateStatus(snapshot.currentStatus)
+                try await client.updateStatus(statusToReport())
                 try await flushRemoteReports(client: client)
                 try await flushPendingEvents(client: client)
             case .unconfigured:
@@ -372,6 +386,47 @@ final class AppModel: ObservableObject {
             connectionMessage = "离线，稍后重试"
             lastError = error.localizedDescription
         }
+    }
+
+    // MARK: Planned and unplanned exits
+
+    /// What the child tells the server: "not in use" while the Mac is on its way to sleep or the app
+    /// is quitting, so the last word the parent hears is not "playing a game".
+    private func statusToReport(at now: Date = Date()) -> DeviceStatus {
+        var status = snapshot.currentStatus
+        if let departingUntil, now < departingUntil {
+            status.category = .idle
+            status.lastSeenAt = now
+        }
+        return status
+    }
+
+    /// Sleep, logout, shutdown and a quit with the exit password come through here. Gives up after a
+    /// few seconds, so a Mac without a network still sleeps and quits promptly.
+    func announceDeparture() async {
+        guard snapshot.role == .child, snapshot.householdID != nil, hasRemoteConfiguration else { return }
+        departingUntil = Date().addingTimeInterval(60)
+        guard let client = try? authenticatedClient() else { return }
+        let status = statusToReport()
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { try? await client.updateStatus(status) }
+            group.addTask { try? await Task.sleep(for: .seconds(4)) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    /// The child was last seen using the Mac and has said nothing for minutes (`ChildSilence`).
+    private func announceUnexpectedSilence(at now: Date = Date()) {
+        let status = snapshot.currentStatus
+        guard ChildSilence.isUnexpected(status, at: now), announcedSilenceSince != status.lastSeenAt else { return }
+        announcedSilenceSince = status.lastSeenAt
+        let minutes = Int(now.timeIntervalSince(status.lastSeenAt) / 60)
+        NotificationService.post(
+            title: "孩子的 Mac 断了联系",
+            body: "孩子正在用 Mac 时，小灯塔已经 \(minutes) 分钟没有消息。可能被关掉了，也可能是断网或没电。",
+            identifier: "child-silence"
+        )
     }
 
     // MARK: Remote close, parent side
@@ -1028,6 +1083,11 @@ final class AppModel: ObservableObject {
             isPaired: snapshot.householdID != nil,
             exitPassword: snapshot.rules.childExitPassword
         )
+        let isPairedChild = snapshot.role == .child && snapshot.householdID != nil
+        ApplicationTerminationGate.shared.announceDeparture = isPairedChild
+            ? { [weak self] in await self?.announceDeparture() }
+            : nil
+        if isPairedChild { sleepWatcher.start() }
     }
 
     private func applyQuitPolicy() {

@@ -7,6 +7,23 @@ enum AutoRecovery {
     static let installedPropertyList = URL(fileURLWithPath: "/Library/LaunchAgents/app.littlebeacon.mac.plist")
     /// launchd's wait before a restart. Its default is 10 seconds; families expect about five.
     static let restartDelaySeconds = 5
+    /// The accounts the parent chose to protect, one short user name per line. Only an
+    /// administrator can change it, so a child on a standard account cannot take itself off.
+    static let guardedAccountsList = URL(fileURLWithPath: "/Library/Application Support/LittleBeacon/guarded-users")
+}
+
+/// The agent lives in `/Library/LaunchAgents`, so launchd starts the app in every account on the Mac.
+/// Installs from before the list existed protected every account, and a missing list still does.
+func isGuardedAccount(_ userName: String, list: String?) -> Bool {
+    guard let list else { return true }
+    return list.split(whereSeparator: \.isNewline)
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .contains(userName)
+}
+
+/// A list that exists but cannot be read counts as missing: protecting too much is the safe side.
+func readIsGuardedAccount(userName: String = NSUserName(), at url: URL = AutoRecovery.guardedAccountsList) -> Bool {
+    isGuardedAccount(userName, list: try? String(contentsOf: url, encoding: .utf8))
 }
 
 enum AutoRecoveryState: Equatable {
@@ -16,12 +33,15 @@ enum AutoRecoveryState: Equatable {
     /// waited launchd's default 10 seconds.
     case outdated
     case missing
+    /// Installed, but the parent protected other accounts on this Mac, not this one.
+    case notThisAccount
 
     var childText: String {
         switch self {
         case .active: "自动恢复已开启"
         case .outdated: "自动恢复需要更新，请家长在这台 Mac 上重新运行安装脚本"
         case .missing: "自动恢复未开启，请家长在这台 Mac 上运行安装脚本"
+        case .notThisAccount: "自动恢复没有保护这个账户，请家长运行安装脚本时指定这个账户"
         }
     }
 }
@@ -34,11 +54,15 @@ func autoRecoveryState(fileExists: Bool, propertyList: [String: Any]?) -> AutoRe
     return .active
 }
 
-func readAutoRecoveryState(at url: URL = AutoRecovery.installedPropertyList) -> AutoRecoveryState {
+func readAutoRecoveryState(
+    at url: URL = AutoRecovery.installedPropertyList,
+    isGuardedAccount: Bool = readIsGuardedAccount()
+) -> AutoRecoveryState {
     let propertyList = (try? Data(contentsOf: url)).flatMap {
         try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any]
     }
-    return autoRecoveryState(fileExists: FileManager.default.fileExists(atPath: url.path), propertyList: propertyList)
+    let state = autoRecoveryState(fileExists: FileManager.default.fileExists(atPath: url.path), propertyList: propertyList)
+    return state == .missing || isGuardedAccount ? state : .notThisAccount
 }
 
 /// launchd names a job's process after its label; an app opened by Launch Services gets
@@ -143,6 +167,14 @@ enum LaunchAgentControl {
     static func stopForThisLogin() {
         guard ownsTheAgent, isManagedByLaunchAgent() else { return }
         run(["bootout", service])
+    }
+
+    /// launchd's copy in an account the parent did not protect (the parent's own, say) unloads the
+    /// job for this login and leaves before any window or timer exists.
+    static func leaveIfAccountIsNotGuarded() {
+        guard ownsTheAgent, isManagedByLaunchAgent(), !readIsGuardedAccount() else { return }
+        run(["bootout", service])
+        exit(0)
     }
 
     /// Lets launchd's copy replace this one, which it does on launch (`SingleInstanceGuard`).

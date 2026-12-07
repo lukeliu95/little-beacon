@@ -83,3 +83,37 @@ private let packagedLaunchAgent = URL(fileURLWithPath: #filePath)
     #expect(handOverStep(state: .outdated, isManagedByLaunchAgent: false, isLoaded: false) == .none)
     #expect(handOverStep(state: .missing, isManagedByLaunchAgent: false, isLoaded: false) == .none)
 }
+
+@Test func onlyListedAccountsAreGuardedOnceTheParentChoseThem() {
+    #expect(isGuardedAccount("kid", list: nil))
+    #expect(isGuardedAccount("kid", list: "kid\n"))
+    #expect(isGuardedAccount("kid", list: "older\n  kid  \n"))
+    #expect(!isGuardedAccount("parent", list: "kid\n"))
+    #expect(!isGuardedAccount("kid", list: ""))
+    #expect(!isGuardedAccount("ki", list: "kid\n"))
+    #expect(readIsGuardedAccount(userName: "anyone", at: URL(fileURLWithPath: "/nonexistent/guarded-users")))
+}
+
+@Test func anAccountTheParentDidNotChooseSaysSo() throws {
+    #expect(readAutoRecoveryState(at: packagedLaunchAgent, isGuardedAccount: false) == .notThisAccount)
+    #expect(readAutoRecoveryState(at: packagedLaunchAgent, isGuardedAccount: true) == .active)
+    let missing = URL(fileURLWithPath: "/nonexistent/agent.plist")
+    #expect(readAutoRecoveryState(at: missing, isGuardedAccount: false) == .missing)
+
+    let list = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: list) }
+    try "kid\n".write(to: list, atomically: true, encoding: .utf8)
+    #expect(readIsGuardedAccount(userName: "kid", at: list))
+    #expect(!readIsGuardedAccount(userName: "parent", at: list))
+}
+
+/// The scripts write the list the app reads; the path must be the same in all three.
+@Test func scriptsWriteTheListTheAppReads() throws {
+    let scripts = packagedLaunchAgent.deletingLastPathComponent().appendingPathComponent("../scripts").standardizedFileURL
+    let listPath = AutoRecovery.guardedAccountsList.path
+    let folder = (listPath as NSString).deletingLastPathComponent
+    for name in ["install-auto-recovery.sh", "uninstall-auto-recovery.sh"] {
+        let script = try String(contentsOf: scripts.appendingPathComponent(name), encoding: .utf8)
+        #expect(script.contains("\"\(listPath)\"") || script.contains("\"\(folder)\"") && script.contains("/guarded-users\""), "\(name)")
+    }
+}

@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Foundation
+import IOKit.pwr_mgt
 import ServiceManagement
 import UserNotifications
 
@@ -173,4 +174,53 @@ enum AutoStartManager {
 private struct LoadedPlayers: @unchecked Sendable {
     let attention: AVAudioPlayer?
     let completion: AVAudioPlayer?
+}
+
+/// Tells the app just before the Mac sleeps and again when it wakes. macOS waits for the reply to
+/// `willSleep` (up to about 30 seconds), long enough to tell the parent "not in use" first.
+@MainActor
+final class SystemSleepWatcher {
+    // IOMessage.h builds these with a macro Swift cannot import.
+    private static let canSystemSleep: UInt32 = 0xE000_0270
+    private static let systemWillSleep: UInt32 = 0xE000_0280
+    private static let systemHasPoweredOn: UInt32 = 0xE000_0300
+
+    /// Called with a completion that lets the Mac go to sleep.
+    var willSleep: ((@escaping () -> Void) -> Void)?
+    var didWake: (() -> Void)?
+
+    private var rootPort: io_connect_t = 0
+    private var notificationPort: IONotificationPortRef?
+    private var notifier: io_object_t = 0
+
+    func start() {
+        guard rootPort == 0 else { return }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        rootPort = IORegisterForSystemPower(context, &notificationPort, { context, _, messageType, argument in
+            guard let context else { return }
+            let watcher = Unmanaged<SystemSleepWatcher>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { watcher.handle(messageType, argument: argument) }
+        }, &notifier)
+        guard rootPort != 0, let notificationPort else { return }
+        IONotificationPortSetDispatchQueue(notificationPort, .main)
+    }
+
+    private func handle(_ messageType: UInt32, argument: UnsafeMutableRawPointer?) {
+        let notificationID = Int(bitPattern: argument)
+        switch messageType {
+        case Self.canSystemSleep:
+            IOAllowPowerChange(rootPort, notificationID)
+        case Self.systemWillSleep:
+            guard let willSleep else {
+                IOAllowPowerChange(rootPort, notificationID)
+                return
+            }
+            let port = rootPort
+            willSleep { IOAllowPowerChange(port, notificationID) }
+        case Self.systemHasPoweredOn:
+            didWake?()
+        default:
+            break
+        }
+    }
 }
