@@ -48,15 +48,18 @@ SIGNATURE="$($SIGN_TOOL --account little-beacon "$ROOT/outputs/LittleBeacon-macO
 
 ED_SIGNATURE="$(echo "$SIGNATURE" | sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p')"
 $SIGN_TOOL --account little-beacon --verify "$ROOT/outputs/LittleBeacon-macOS.zip" "$ED_SIGNATURE"
+./scripts/make-dmg.sh "$ROOT/outputs/小灯塔.app" "$ROOT/outputs/LittleBeacon-macOS.dmg"
 
 if ! git rev-parse "$TAG" >/dev/null 2>&1; then
   git tag -a "$TAG" -m "小灯塔 $VERSION"
 fi
 git push origin "$TAG"
 gh release create "$TAG" \
+  "$ROOT/outputs/LittleBeacon-macOS.dmg" \
   "$ROOT/outputs/LittleBeacon-macOS.zip" \
   "$ROOT/outputs/appcast.xml" \
   --title "小灯塔 $VERSION" \
+  --notes-file "$ROOT/packaging/release-notes.md" \
   --generate-notes
 
 echo "Published https://github.com/lukeliu95/little-beacon/releases/tag/$TAG"

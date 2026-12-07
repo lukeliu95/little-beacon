@@ -54,6 +54,7 @@
 - 推送到 `main`：`.github/workflows/ci.yml` 自动测试、打包并保留 14 天构建产物。
 - 推送 `v*` 标签：`.github/workflows/release.yml` 自动测试并保留一份标签构建产物，用来核对 GitHub 环境也能正常打包。
 - 正式在线更新：由 `scripts/publish-release.sh` 使用这台 Mac 钥匙串里的签名私钥，生成已签名压缩包和 `appcast.xml`，再创建 GitHub Release。私钥不会上传到 GitHub Actions。
+- 首次安装用的 `LittleBeacon-macOS.dmg` 也由发版脚本一起生成（`scripts/make-dmg.sh`），和压缩包里是同一个应用。发布页说明来自 `packaging/release-notes.md`。
 - 更新源：`https://github.com/lukeliu95/little-beacon/releases/latest/download/appcast.xml`。
 
 发布下一版只需要保证版本标签递增：
@@ -66,7 +67,8 @@
 
 ## 首次安装
 
-1. 把 `小灯塔.app` 拖进 `/Applications`。
+1. 到 [最新发布页](https://github.com/lukeliu95/little-beacon/releases/latest) 下载 `LittleBeacon-macOS.dmg`，打开后把“小灯塔”拖进“应用程序”。安装盘里的“安装说明.txt”（源文件 `packaging/安装说明.txt`）写了家长和孩子 Mac 的每一步。
+   小灯塔没有经过 Apple 公证，第一次打开会被系统拦下：点“完成”，再到“系统设置 → 隐私与安全性”，在“安全性”下面点“仍要打开”，输入这台 Mac 的密码。每台 Mac 只做一次。
 2. 打开应用，选择“家长端”或“孩子端”。
 3. 允许通知。
 4. 孩子端首次读取 Safari/Chrome 时，macOS 会请求“自动化”权限；只授权小灯塔控制对应浏览器。
