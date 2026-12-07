@@ -12,8 +12,9 @@ PLIST="/Library/LaunchAgents/$LABEL.plist"
 GUARD_DIR="/Library/Application Support/LittleBeacon"
 GUARD_LIST="$GUARD_DIR/guarded-users"
 COMMAND_HINT="curl -fsSL https://raw.githubusercontent.com/lukeliu95/little-beacon/main/scripts/install-auto-recovery.sh | zsh -s -- 孩子的账户名"
-# 0.10.0 froze for about a minute when launchd started it; 0.11.0 fixed that.
-MINIMUM_BUILD=11000
+# 0.10.0 froze for about a minute when launchd started it; 0.11.0 fixed that. Before 0.13.0 the app
+# ignored the list of protected accounts and ran in every account.
+MINIMUM_BUILD=13000
 
 fail() {
   echo "没有装好：$1" >&2
@@ -63,7 +64,7 @@ wait_for_new_pid() {
 
 [[ -d "$APP" ]] || fail "“应用程序”里没有小灯塔.app。请先把小灯塔拖进“应用程序”，再运行这条命令。"
 BUILD=$(plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist" 2>/dev/null || echo 0)
-(( BUILD >= MINIMUM_BUILD )) || fail "这台 Mac 上的小灯塔太旧（构建号 $BUILD），请先升级到 0.11.0 或更新的版本（在小灯塔菜单里“检查更新”，或从 GitHub 下载）。"
+(( BUILD >= MINIMUM_BUILD )) || fail "这台 Mac 上的小灯塔太旧（构建号 $BUILD），请先升级到 0.13.0 或更新的版本（在小灯塔菜单里“检查更新”，或从 GitHub 下载）。"
 is_admin "$USER" || fail "现在登录的“$USER”是普通账户，没有权限安装。请切换到家长的管理员账户，再运行：
   $COMMAND_HINT"
 
