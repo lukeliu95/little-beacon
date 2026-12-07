@@ -59,3 +59,30 @@ private func tick(_ pacer: inout SyncPacer, busy: Bool, idleInterval: TimeInterv
     #expect(SyncPace.onlineGrace(for: .other) == 90)
     #expect(SyncPace.onlineGrace(for: .idle) > SyncPace.childAway)
 }
+
+@Test func aChildThatGoesQuietWhileInUseIsUnexpected() {
+    let seen = Date(timeIntervalSince1970: 1_000_000)
+    let playing = DeviceStatus(category: .game, lastSeenAt: seen)
+    let away = DeviceStatus(category: .idle, lastSeenAt: seen)
+
+    #expect(!ChildSilence.isUnexpected(playing, at: seen.addingTimeInterval(2 * 60)))
+    #expect(ChildSilence.isUnexpected(playing, at: seen.addingTimeInterval(3 * 60 + 1)))
+    #expect(ChildSilence.isUnexpected(playing, at: seen.addingTimeInterval(59 * 60)))
+    #expect(!ChildSilence.isUnexpected(playing, at: seen.addingTimeInterval(61 * 60)))
+    // A child that said goodbye may stay quiet as long as it likes.
+    #expect(!ChildSilence.isUnexpected(away, at: seen.addingTimeInterval(10 * 60)))
+    #expect(!ChildSilence.isUnexpected(DeviceStatus(category: .other, lastSeenAt: .distantPast), at: seen))
+}
+
+@Test func theParentChecksMoreOftenOnlyWhileTheChildIsInUse() {
+    let seen = Date(timeIntervalSince1970: 1_000_000)
+    let playing = DeviceStatus(category: .video, lastSeenAt: seen)
+    let away = DeviceStatus(category: .idle, lastSeenAt: seen)
+
+    #expect(SyncPace.idleInterval(for: .parent, childStatus: playing, at: seen.addingTimeInterval(60)) == 3 * 60)
+    #expect(SyncPace.idleInterval(for: .parent, childStatus: playing, at: seen.addingTimeInterval(9 * 60)) == 3 * 60)
+    // Ten quiet minutes in, the alert has gone out; the database may sleep again.
+    #expect(SyncPace.idleInterval(for: .parent, childStatus: playing, at: seen.addingTimeInterval(11 * 60)) == 15 * 60)
+    #expect(SyncPace.idleInterval(for: .parent, childStatus: away, at: seen.addingTimeInterval(60)) == 15 * 60)
+    #expect(SyncPace.idleInterval(for: .child, childStatus: playing, at: seen) == 30 * 60)
+}

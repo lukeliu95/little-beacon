@@ -181,8 +181,9 @@ public func durationText(minutes: Int) -> String {
     return remainder == 0 ? "\(minutes / 60) 小时" : "\(minutes / 60) 小时 \(remainder) 分"
 }
 
-public func deviceHeadline(status: DeviceStatus, outlook: DayOutlook) -> String {
+public func deviceHeadline(status: DeviceStatus, outlook: DayOutlook, at now: Date = Date()) -> String {
     guard status.lastSeenAt != .distantPast else { return "还没有收到孩子 Mac 的状态" }
+    if ChildSilence.isUnexpected(status, at: now) { return "孩子的 Mac 用着用着断了联系" }
     guard status.isOnline else { return "孩子的 Mac 离线" }
     switch status.category {
     case .game:

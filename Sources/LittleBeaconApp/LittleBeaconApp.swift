@@ -28,6 +28,7 @@ struct LittleBeaconApp: App {
 
     init() {
         // Before AppModel exists, so a duplicate copy never touches the saved state or timers.
+        LaunchAgentControl.leaveIfAccountIsNotGuarded()
         SingleInstanceGuard.enforce()
     }
 

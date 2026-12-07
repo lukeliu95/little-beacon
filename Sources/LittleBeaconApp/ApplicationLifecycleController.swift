@@ -60,6 +60,10 @@ final class ApplicationTerminationGate {
     private var postponedUpdateInstallers: [() -> Void] = []
     /// Saves the child's state before an approved quit takes the process down.
     var persistBeforeApprovedQuit: (() -> Void)?
+    /// Set on a paired child Mac: tells the parent "not in use" before the app goes away on purpose,
+    /// so the parent can tell a planned exit from one that was forced (`ChildSilence`). It returns
+    /// within a few seconds even without a network.
+    var announceDeparture: (() async -> Void)?
 
     init() {}
 
@@ -166,9 +170,16 @@ final class ApplicationLifecycleController: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        switch gate.decision(systemSessionIsEnding: isSystemSessionEnding(quitReason: quitReason())) {
+        let systemSessionIsEnding = isSystemSessionEnding(quitReason: quitReason())
+        switch gate.decision(systemSessionIsEnding: systemSessionIsEnding) {
         case .allow:
-            return .terminateNow
+            // Logout, restart and shutdown wait a moment for the notice; an update relaunches at once.
+            guard systemSessionIsEnding, let announceDeparture = gate.announceDeparture else { return .terminateNow }
+            Task { @MainActor in
+                await announceDeparture()
+                replyToTermination(true)
+            }
+            return .terminateLater
         case .reject:
             return .terminateCancel
         case .explainRefusal:
@@ -184,6 +195,7 @@ final class ApplicationLifecycleController: NSObject, NSApplicationDelegate {
                 let quits = approved && !gate.blocksTermination
                 if quits {
                     gate.persistBeforeApprovedQuit?()
+                    await gate.announceDeparture?()
                     // Without this the LaunchAgent would start the app again within seconds.
                     stopAutoRecovery()
                 }

@@ -230,3 +230,62 @@ private let sampleExitPassword = ExitPassword.make(from: "1234", iterations: 1_0
     #expect(ordinaryQuitPolicy(role: .parent, isPaired: true, exitPassword: sampleExitPassword) == .allow)
     #expect(ordinaryQuitPolicy(role: .unconfigured, isPaired: false) == .allow)
 }
+
+@MainActor
+private final class Steps {
+    var names: [String] = []
+}
+
+@Test @MainActor func shutdownTellsTheParentBeforeTheAppGoes() async {
+    let gate = ApplicationTerminationGate()
+    gate.setQuitPolicy(.refuse)
+    let steps = Steps()
+    gate.announceDeparture = { steps.names.append("announce") }
+    let replies = TerminationReplies()
+    let controller = makeController(gate: gate, quitReason: OSType(kAEShutDown), replies: replies)
+
+    #expect(controller.applicationShouldTerminate(.shared) == .terminateLater)
+    #expect(await replies.next())
+    #expect(steps.names == ["announce"])
+}
+
+@Test @MainActor func anUpdateRelaunchDoesNotWaitForTheNotice() {
+    let gate = ApplicationTerminationGate()
+    gate.setQuitPolicy(.refuse)
+    gate.announceDeparture = {}
+    gate.allowUpdateRelaunch()
+
+    #expect(makeController(gate: gate).applicationShouldTerminate(.shared) == .terminateNow)
+}
+
+@Test @MainActor func correctExitPasswordAnnouncesBeforeLaunchdEndsTheApp() async {
+    let gate = ApplicationTerminationGate()
+    gate.setQuitPolicy(.requireParent(.exitPassword(sampleExitPassword)))
+    let steps = Steps()
+    gate.persistBeforeApprovedQuit = { steps.names.append("save") }
+    gate.announceDeparture = { steps.names.append("announce") }
+    let replies = TerminationReplies()
+    let controller = makeController(
+        gate: gate,
+        isApproved: true,
+        replies: replies,
+        stopAutoRecovery: { steps.names.append("stop") }
+    )
+
+    #expect(controller.applicationShouldTerminate(.shared) == .terminateLater)
+    #expect(await replies.next())
+    #expect(steps.names == ["save", "announce", "stop"])
+}
+
+@Test @MainActor func wrongExitPasswordAnnouncesNothing() async {
+    let gate = ApplicationTerminationGate()
+    gate.setQuitPolicy(.requireParent(.exitPassword(sampleExitPassword)))
+    let steps = Steps()
+    gate.announceDeparture = { steps.names.append("announce") }
+    let replies = TerminationReplies()
+    let controller = makeController(gate: gate, isApproved: false, replies: replies)
+
+    #expect(controller.applicationShouldTerminate(.shared) == .terminateLater)
+    #expect(await replies.next() == false)
+    #expect(steps.names.isEmpty)
+}

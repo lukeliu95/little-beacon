@@ -177,3 +177,14 @@ func parentDomainInputIsReducedToItsHost(input: String, expected: String) {
 func unusableDomainInputIsRejected(input: String) {
     #expect(normalizedDomain(fromParentInput: input) == nil)
 }
+
+@Test func headlineSaysWhenTheChildMacWentQuietMidUse() {
+    let outlook = DayOutlook(rules: rules(), requests: [], at: monday(12))
+    let seen = monday(12)
+    let playing = DeviceStatus(category: .game, lastSeenAt: seen, isOnline: false)
+    let away = DeviceStatus(category: .idle, lastSeenAt: seen, isOnline: false)
+
+    #expect(deviceHeadline(status: playing, outlook: outlook, at: seen.addingTimeInterval(5 * 60)) == "孩子的 Mac 用着用着断了联系")
+    #expect(deviceHeadline(status: playing, outlook: outlook, at: seen.addingTimeInterval(2 * 60)) == "孩子的 Mac 离线")
+    #expect(deviceHeadline(status: away, outlook: outlook, at: seen.addingTimeInterval(5 * 60)) == "孩子的 Mac 离线")
+}
